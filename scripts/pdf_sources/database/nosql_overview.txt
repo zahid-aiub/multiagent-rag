@@ -1,0 +1,17 @@
+NoSQL Databases Overview
+## Four Main NoSQL Data Models
+Document stores (MongoDB): Store self-describing JSON/BSON documents in collections with flexible schemas and rich secondary indexes.
+Key-Value stores (Redis): Ultra-fast in-memory store supporting strings, hashes, lists, sets, sorted sets, streams, and automatic key expiration via TTL (EXPIRE key 300). Redis offers persistence via RDB snapshots and AOF (Append-Only File) logs.
+Wide-Column stores (Cassandra): Distributed, masterless store partitioned by a partition key and sorted within each partition by clustering columns. Supports tunable consistency per query (ONE, QUORUM, ALL); strong consistency requires R + W > N (typically QUORUM for both reads and writes).
+Graph databases (Neo4j): Store nodes, directed relationships, and properties for fast multi-hop traversal (recommendations, fraud rings, knowledge graphs).
+## CAP Theorem
+In a distributed data store experiencing a network partition (P), the system must choose between Consistency (C, every read sees the latest write or errors) and Availability (A, every non-failing node returns a response). Because network partitions are inevitable in distributed systems, real systems trade off CP vs AP (and latency vs consistency under normal operation, as described by PACELC).
+## SQL vs NoSQL Selection Criteria
+Choose a relational SQL database (such as PostgreSQL) by default when you need complex joins, multi-row ACID transactions, strict schema enforcement, or ad-hoc analytical queries.
+Choose NoSQL when you need sub-millisecond caching or rate-limiting (Redis), massive horizontal write scaling across regions (Cassandra), rapidly evolving hierarchical documents accessed by aggregate root (MongoDB), or deep relationship traversals (Neo4j).
+## MongoDB Data Modeling: Embed vs Reference
+Embed related sub-documents when data is always read together, has a 1:1 or bounded 1:few relationship, and rarely changes independently (for example, shipping address inside an order document).
+Reference documents by ObjectId when the child list is unbounded (would risk the 16 MB BSON document size limit), shared across many parents, or updated frequently on its own.
+## MongoDB Indexing
+MongoDB uses B-tree indexes (wiredTiger), supports compound indexes following the same leftmost prefix rule as SQL, multikey indexes on array fields, and TTL indexes that automatically delete expired documents.
+    db.sessions.createIndex({ createdAt: 1 }, { expireAfterSeconds: 3600 })

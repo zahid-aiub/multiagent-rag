@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>JVM Memory and Garbage Collection Guide</title>
+</head>
+<body>
+<h1>JVM Memory and Garbage Collection Guide</h1>
+<p>This page explains how the HotSpot JVM (Java 21 and Java 25 LTS) lays out memory, which garbage collectors we use, how to size the heap for containers, and how to diagnose memory problems in production.</p>
+
+<h2>JVM Memory Areas</h2>
+<h3>Heap</h3>
+<p>The heap holds all objects and arrays created with <code>new</code>. It is shared by all threads and managed by the garbage collector. Generational collectors split it into a <strong>young generation</strong> (eden plus survivor spaces), where most objects die young, and an <strong>old generation</strong> for long-lived objects.</p>
+<h3>Thread stacks</h3>
+<p>Each platform thread has its own stack containing frames with local variables, operand stacks and return addresses. Primitive locals live on the stack; objects never do (only references to them). The stack size is set with <code>-Xss</code> (1 MB default on 64-bit Linux). Unbounded recursion ends in <code>java.lang.StackOverflowError</code>.</p>
+<h3>Metaspace</h3>
+<p>Since Java 8, class metadata lives in <strong>Metaspace</strong>, allocated from native memory (it replaced PermGen). It is unbounded by default; cap it with <code>-XX:MaxMetaspaceSize</code>. Class-loader leaks (for example repeated redeploys in an application server) cause <code>OutOfMemoryError: Metaspace</code>.</p>
+<h3>Other native memory</h3>
+<ul>
+<li>Code cache for JIT-compiled code (<code>-XX:ReservedCodeCacheSize</code>, 240 MB by default with tiered compilation).</li>
+<li>Direct byte buffers (<code>ByteBuffer.allocateDirect</code>), limited by <code>-XX:MaxDirectMemorySize</code>.</li>
+<li>GC data structures, thread stacks and JNI allocations.</li>
+</ul>
+<p>Because of these, a JVM process always uses more memory than <code>-Xmx</code>. Track native usage with <code>-XX:NativeMemoryTracking=summary</code> and <code>jcmd &lt;pid&gt; VM.native_memory summary</code>.</p>
+
+<h2>Garbage Collectors</h2>
+<h3>G1 (default)</h3>
+<p>G1 (Garbage-First) has been the default collector since JDK 9. It divides the heap into equal-sized regions (1 MB to 32 MB, chosen from the heap size) and collects the regions with the most garbage first. It targets a pause-time goal set by <code>-XX:MaxGCPauseMillis</code>, which defaults to <strong>200 ms</strong>. Objects larger than half a region are "humongous" and allocated directly in contiguous old regions. Note: on machines the JVM does not consider "server class" (fewer than 2 CPUs or less than 1792 MB of memory) the JVM silently selects the Serial collector instead, which matters for tiny containers.</p>
+<h3>ZGC (generational)</h3>
+<p>ZGC is a concurrent, region-based collector with pause times typically <strong>under 1 millisecond</strong>, independent of heap size (it supports heaps up to 16 TB). Generational ZGC arrived in JDK 21 (enable with <code>-XX:+UseZGC -XX:+ZGenerational</code>), became the default ZGC mode in JDK 23, and the non-generational mode was removed in JDK 24. On Java 25, <code>-XX:+UseZGC</code> alone gives generational ZGC. Choose it for latency-sensitive services with large heaps; it trades some throughput and memory overhead for short pauses.</p>
+<h3>Other collectors</h3>
+<ul>
+<li><strong>Parallel GC</strong> (<code>-XX:+UseParallelGC</code>): maximum throughput, longer stop-the-world pauses; good for batch jobs.</li>
+<li><strong>Serial GC</strong> (<code>-XX:+UseSerialGC</code>): single-threaded; for small heaps and single-CPU containers.</li>
+<li><strong>Shenandoah</strong> (<code>-XX:+UseShenandoahGC</code>): concurrent low-pause collector shipped in many OpenJDK builds.</li>
+</ul>
+
+<table>
+<thead>
+<tr><th>Collector</th><th>Flag</th><th>Typical pause</th><th>Best for</th></tr>
+</thead>
+<tbody>
+<tr><td>G1</td><td><code>-XX:+UseG1GC</code> (default)</td><td>tens of ms, goal 200 ms</td><td>general-purpose services</td></tr>
+<tr><td>ZGC</td><td><code>-XX:+UseZGC</code></td><td>&lt; 1 ms</td><td>large heaps, low latency</td></tr>
+<tr><td>Parallel</td><td><code>-XX:+UseParallelGC</code></td><td>hundreds of ms or more</td><td>batch throughput</td></tr>
+<tr><td>Serial</td><td><code>-XX:+UseSerialGC</code></td><td>depends on heap size</td><td>tiny heaps, 1 CPU</td></tr>
+</tbody>
+</table>
+
+<h2>Heap Sizing</h2>
+<h3>-Xms and -Xmx</h3>
+<p><code>-Xms</code> sets the initial heap size and <code>-Xmx</code> the maximum heap size. Without them, the JVM uses 1/64 of physical memory as the initial heap and <strong>1/4 of physical memory as the maximum heap</strong>. For servers we set <code>-Xms</code> equal to <code>-Xmx</code> to avoid resize pauses.</p>
+<pre><code class="language-bash">java -Xms2g -Xmx2g -XX:+UseG1GC -jar app.jar
+</code></pre>
+<h3>Containers: -XX:MaxRAMPercentage</h3>
+<p>The JVM is container-aware (<code>-XX:+UseContainerSupport</code> is on by default) and reads the cgroup memory limit instead of the host's RAM. Rather than hard-coding <code>-Xmx</code> in images, size the heap as a percentage of the container limit. <code>-XX:MaxRAMPercentage</code> defaults to <strong>25.0</strong>, which wastes memory in a container dedicated to one JVM. We use 75%, leaving headroom for metaspace, threads and direct buffers:</p>
+<pre><code class="language-bash">java -XX:InitialRAMPercentage=50.0 -XX:MaxRAMPercentage=75.0 -jar app.jar
+# Verify what the JVM decided:
+java -XX:MaxRAMPercentage=75.0 -XX:+PrintFlagsFinal -version | grep -E 'MaxHeapSize|UseContainerSupport'
+</code></pre>
+<p>If the process exceeds the container limit, the kernel OOM killer terminates it with SIGKILL (exit code 137) without any Java stack trace.</p>
+
+<h2>GC Logging</h2>
+<p>Unified logging (JDK 9+) replaced the old <code>-XX:+PrintGCDetails</code> flags. Always enable GC logs in production; the overhead is negligible.</p>
+<pre><code class="language-bash">java -Xlog:gc*:file=/var/log/app/gc.log:time,uptime,level,tags:filecount=5,filesize=20m -jar app.jar
+# Quick look at GC events on stdout:
+java -Xlog:gc -jar app.jar
+</code></pre>
+<p>The selector <code>gc*</code> means all tags beginning with <code>gc</code>; the decorators <code>time,uptime,level,tags</code> prefix each line; <code>filecount</code> and <code>filesize</code> configure rotation.</p>
+
+<h2>OutOfMemoryError Types</h2>
+<ul>
+<li><code>java.lang.OutOfMemoryError: Java heap space</code> - the heap is full of live objects (a leak or an undersized <code>-Xmx</code>).</li>
+<li><code>GC overhead limit exceeded</code> - Parallel GC spent more than 98% of time in GC recovering less than 2% of heap.</li>
+<li><code>Metaspace</code> - too many classes or a class-loader leak.</li>
+<li><code>unable to create native thread</code> - OS thread limit or native memory exhausted; not a heap problem.</li>
+<li><code>Requested array size exceeds VM limit</code> - an array larger than the VM supports was requested.</li>
+<li><code>Direct buffer memory</code> - <code>MaxDirectMemorySize</code> reached (common with Netty).</li>
+</ul>
+
+<h3>Heap dumps</h3>
+<p>Configure every production JVM to write a heap dump when it runs out of heap, then analyse the <code>.hprof</code> file with Eclipse MAT or VisualVM (look at the dominator tree and the biggest retained sizes):</p>
+<pre><code class="language-bash">java -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/dumps -XX:+ExitOnOutOfMemoryError -jar app.jar
+# Manual dump of live objects from a running process:
+jcmd &lt;pid&gt; GC.heap_dump /dumps/app.hprof
+</code></pre>
+<p>A heap dump is roughly the size of the used heap and contains sensitive data (passwords, tokens, personal data) - treat it as confidential. <code>-XX:+ExitOnOutOfMemoryError</code> makes the JVM exit so the orchestrator restarts it instead of leaving it in a broken state.</p>
+
+<h2>Diagnostic Tools</h2>
+<h3>jcmd</h3>
+<p><code>jcmd</code> is the Swiss-army knife for a running JVM. Run <code>jcmd</code> with no arguments to list Java processes.</p>
+<pre><code class="language-bash">jcmd &lt;pid&gt; help              # list available commands
+jcmd &lt;pid&gt; VM.flags          # effective JVM flags
+jcmd &lt;pid&gt; GC.heap_info      # heap usage per generation/region
+jcmd &lt;pid&gt; Thread.print      # thread dump (like jstack)
+jcmd &lt;pid&gt; GC.class_histogram | head -20
+jcmd &lt;pid&gt; JFR.start duration=60s filename=/tmp/rec.jfr
+</code></pre>
+<h3>jstat</h3>
+<p><code>jstat</code> samples GC statistics. The following prints utilisation percentages of each space every 1000 ms, 10 times:</p>
+<pre><code class="language-bash">jstat -gcutil &lt;pid&gt; 1000 10
+</code></pre>
+<p>Columns include <code>E</code> (eden %), <code>O</code> (old %), <code>M</code> (metaspace %), <code>YGC</code>/<code>FGC</code> (young/full GC counts) and <code>GCT</code> (total GC time in seconds). An old generation that stays near 100% after full GCs indicates a memory leak.</p>
+</body>
+</html>

@@ -1,0 +1,24 @@
+Docker Troubleshooting Guide
+## Container Exits Immediately
+A container stays running only as long as its PID 1 foreground process is alive. If a container exits right after docker run, check its logs and inspect its exit state:
+    docker logs --tail 100 -f my-container
+    docker inspect --format '{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} err={{.State.Error}}' my-container
+## Common Container Exit Codes
+Exit code 0: Normal clean exit.
+Exit code 1: Application error or unhandled exception.
+Exit code 125: The docker run command itself failed (invalid flag or daemon error).
+Exit code 126: Contained command cannot be invoked (e.g., permission denied, not executable).
+Exit code 127: Contained command not found (binary missing from PATH or CRLF line endings in shell script).
+Exit code 137 (128 + 9): Process received SIGKILL. Most commonly caused by the Linux OOM killer (State.OOMKilled=true) or docker kill / timeout after docker stop.
+Exit code 139 (128 + 11): Segmentation fault (SIGSEGV).
+Exit code 143 (128 + 15): Graceful termination via SIGTERM (e.g., docker stop).
+## Diagnosing OOMKilled (Exit Code 137)
+When a container exceeds its memory limit (--memory or deploy.resources.limits.memory), the kernel kills the process with SIGKILL (exit code 137) and Docker records OOMKilled=true. For Java applications, ensure the JVM respects container limits by setting -XX:MaxRAMPercentage=75.0 rather than hardcoding an -Xmx larger than the container limit.
+## Port Already Allocated
+If docker run fails with "Bind for 0.0.0.0:8080 failed: port is already allocated", another process or container is using port 8080 on the host. Identify it with lsof -i :8080 or ss -tulpn, then either stop the conflicting process or map to a different host port (-p 8081:8080).
+## Disk Space and Pruning Warnings
+Inspect Docker disk usage by images, containers, volumes, and build cache with:
+    docker system df
+Clean up dangling images and stopped containers cautiously. Never run docker system prune -a --volumes blindly in production: -a deletes every unused image and --volumes permanently deletes every unused volume, causing data loss.
+## Build Cache and DNS Issues
+When stale layers break a build, rebuild without cache using docker build --no-cache. If containers cannot resolve sibling hostnames, verify both containers are attached to the same user-defined bridge network (default bridge does not provide automatic DNS).

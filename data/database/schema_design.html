@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Relational Schema Design Guidelines</title>
+</head>
+<body>
+  <h1>Relational Schema Design Guidelines</h1>
+
+  <h2>Normalization (1NF, 2NF, 3NF)</h2>
+  <p>Normalization eliminates redundant data and update anomalies.</p>
+  <ul>
+    <li><strong>1NF (First Normal Form):</strong> Every column holds atomic values—no comma-separated lists or repeating groups.</li>
+    <li><strong>2NF (Second Normal Form):</strong> In 1NF, and every non-key attribute depends on the <em>entire</em> primary key (relevant for composite primary keys).</li>
+    <li><strong>3NF (Third Normal Form):</strong> In 2NF, and no non-key attribute depends transitively on another non-key attribute (e.g., store <code>country_name</code> in a <code>countries</code> table rather than repeating it on every <code>orders</code> row alongside <code>country_code</code>).</li>
+  </ul>
+  <p><strong>Denormalization trade-off:</strong> Start normalized (3NF). Only denormalize (e.g., caching an order total or a materialized view) when profiling proves a join is a bottleneck, and document how the duplicate value is kept in sync.</p>
+
+  <h2>Primary Key Choices</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Key Type</th>
+        <th>Size</th>
+        <th>Index Locality</th>
+        <th>When to Use</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>BIGINT GENERATED ALWAYS AS IDENTITY</code></td>
+        <td>8 bytes</td>
+        <td>Sequential (best B-tree locality)</td>
+        <td>Default choice for internal primary keys</td>
+      </tr>
+      <tr>
+        <td><code>UUID</code> (v4 random)</td>
+        <td>16 bytes</td>
+        <td>Random (causes B-tree page splits)</td>
+        <td>Public external IDs when generated client-side; avoid as clustered PK at high write volume</td>
+      </tr>
+      <tr>
+        <td><code>UUID</code> (v7 time-ordered)</td>
+        <td>16 bytes</td>
+        <td>Time-sorted (good B-tree locality)</td>
+        <td>Distributed systems needing globally unique, index-friendly IDs</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Foreign Keys and Constraints</h2>
+  <p>Enforce data integrity in the database, not only in application code. Use <code>NOT NULL</code>, <code>UNIQUE</code>, <code>CHECK</code>, and explicit <code>ON DELETE</code> actions (<code>RESTRICT</code>, <code>CASCADE</code>, or <code>SET NULL</code>). Always index foreign key columns in PostgreSQL—PostgreSQL does <strong>not</strong> automatically create indexes on foreign keys.</p>
+  <pre><code class="language-sql">CREATE TABLE orders (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    customer_id BIGINT NOT NULL REFERENCES customers(id) ON DELETE RESTRICT,
+    status TEXT NOT NULL CHECK (status IN ('PENDING', 'PAID', 'CANCELLED')),
+    total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX idx_orders_customer_id ON orders (customer_id);</code></pre>
+
+  <h2>Many-to-Many Join Tables</h2>
+  <p>Model many-to-many relationships with a join table whose composite primary key is <code>(left_id, right_id)</code>, plus a secondary index on <code>(right_id)</code> for reverse lookups.</p>
+
+  <h2>Timestamps, Naming, and Soft Deletes</h2>
+  <ul>
+    <li><strong>Always use <code>TIMESTAMPTZ</code></strong> (timestamp with time zone) in PostgreSQL so instants are stored unambiguously in UTC.</li>
+    <li><strong>Naming conventions:</strong> Lowercase <code>snake_case</code>, plural table names (<code>orders</code>), singular column names (<code>customer_id</code>).</li>
+    <li><strong>Soft deletes:</strong> Adding <code>deleted_at TIMESTAMPTZ</code> preserves audit trails, but complicates unique constraints (use partial unique indexes: <code>UNIQUE (email) WHERE deleted_at IS NULL</code>) and requires filtering <code>deleted_at IS NULL</code> in every query. Prefer an explicit archive/audit table when possible.</li>
+  </ul>
+</body>
+</html>

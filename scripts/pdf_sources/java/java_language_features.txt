@@ -1,0 +1,34 @@
+Modern Java Language Features
+## Records (Java 16+)
+Records provide concise, immutable data carriers. The compiler automatically generates a canonical constructor, accessor methods, equals(), hashCode(), and toString(). Records cannot extend another class (they implicitly extend java.lang.Record), but they can implement interfaces and define compact constructors for validation.
+    public record Order(long id, String currency, long amountCents) {
+        public Order {
+            if (amountCents < 0) throw new IllegalArgumentException("amountCents < 0");
+        }
+    }
+## Sealed Classes and Interfaces (Java 17+)
+A sealed type restricts which classes or interfaces may extend or implement it using the permits clause. Each permitted subtype must be declared final, sealed, or non-sealed. Sealed hierarchies enable exhaustive pattern matching in switch expressions without needing a catch-all default branch.
+    public sealed interface PaymentResult permits Approved, Declined {}
+    public record Approved(String authCode) implements PaymentResult {}
+    public record Declined(String reason) implements PaymentResult {}
+## Pattern Matching for instanceof and switch (Java 16-21)
+Pattern matching eliminates explicit casts after instanceof and supports type patterns, record deconstruction patterns, and guarded patterns (when clause) in switch expressions.
+    static String describe(PaymentResult r) {
+        return switch (r) {
+            case Approved(var code) -> "Paid: " + code;
+            case Declined(var reason) when reason.contains("limit") -> "Limit exceeded";
+            case Declined(var reason) -> "Declined: " + reason;
+        };
+    }
+## Text Blocks (Java 15+)
+Text blocks use triple double quotes (""") for multi-line strings such as SQL or JSON, stripping incidental leading indentation based on the closing delimiter position.
+    String sql = """
+            SELECT id, status
+            FROM orders
+            WHERE customer_id = ?
+            """;
+## Streams API and Optional Best Practices
+Streams represent lazy functional pipelines (filter, map, flatMap) terminated by an operation like toList(), collect(), or reduce(). Never reuse a consumed Stream and avoid mutating shared state inside stream lambdas.
+Use Optional as a method return type to explicitly signal a potentially absent value. Avoid Optional fields on entities, avoid Optional method parameters, and prefer orElseGet(supplier) over orElse(expensiveCall()) because orElse always evaluates its argument eagerly.
+## Local Variable Type Inference (var)
+Introduced in Java 10, var infers the compile-time type of local variables with an initializer. It does not make Java dynamically typed. Avoid var when the right-hand side does not make the type obvious to readers.

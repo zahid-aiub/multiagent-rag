@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Docker Networking Reference</title>
+</head>
+<body>
+  <h1>Docker Networking Reference</h1>
+
+  <h2>Network Drivers Overview</h2>
+  <p>Docker provides pluggable network drivers to control how containers communicate with each other, the host, and external networks.</p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Driver</th>
+        <th>Scope</th>
+        <th>Automatic DNS</th>
+        <th>Typical Use Case</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>bridge (default)</td>
+        <td>Single host</td>
+        <td>No (IP only)</td>
+        <td>Legacy standalone containers; avoid for multi-container apps</td>
+      </tr>
+      <tr>
+        <td>bridge (user-defined)</td>
+        <td>Single host</td>
+        <td>Yes (by container/service name)</td>
+        <td>Standard for Docker Compose and local multi-container stacks</td>
+      </tr>
+      <tr>
+        <td>host</td>
+        <td>Single host</td>
+        <td>Uses host stack</td>
+        <td>High-throughput networking on Linux; no port isolation</td>
+      </tr>
+      <tr>
+        <td>none</td>
+        <td>Single host</td>
+        <td>No network</td>
+        <td>Batch jobs or strict air-gapped containers</td>
+      </tr>
+      <tr>
+        <td>overlay</td>
+        <td>Multi-host (Swarm)</td>
+        <td>Yes</td>
+        <td>Multi-node Docker Swarm services</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Default Bridge vs User-Defined Bridge</h2>
+  <p>Containers attached to the default <code>bridge</code> network can only reach each other by IP address unless legacy <code>--link</code> flags are used. Containers on a <strong>user-defined bridge</strong> receive automatic DNS resolution through Docker's embedded DNS server at <code>127.0.0.11</code>, allowing an application container to connect to <code>postgres:5432</code> directly by service name.</p>
+  <p>User-defined bridges also provide better isolation and let you attach or detach running containers on the fly.</p>
+
+  <h2>Port Publishing and Host Binding</h2>
+  <p>The <code>-p</code> flag maps a host port to a container port. By default, Docker binds to <code>0.0.0.0</code>, exposing the port on all host network interfaces (which can bypass UFW rules on Linux). Restrict local-only services like databases to loopback by prefixing <code>127.0.0.1</code>:</p>
+  <pre><code class="language-bash"># Expose web app on all interfaces
+docker run -d -p 8080:8080 my-app:1.0
+
+# Bind PostgreSQL strictly to localhost on the host
+docker run -d -p 127.0.0.1:5432:5432 postgres:17-alpine</code></pre>
+
+  <h2>Managing Networks</h2>
+  <pre><code class="language-bash"># Create a user-defined bridge network
+docker network create app-net
+
+# Inspect subnet, gateway, and attached containers
+docker network inspect app-net
+
+# Attach an already running container to a second network
+docker network connect app-net my-api</code></pre>
+
+  <h2>Common Connectivity Pitfalls</h2>
+  <ul>
+    <li><strong>Using <code>localhost</code> inside a container:</strong> Inside a container, <code>localhost</code> (<code>127.0.0.1</code>) refers to that container itself, not the host or sibling containers. Use the sibling service name (e.g., <code>postgres</code>) on a shared user-defined network, or <code>host.docker.internal</code> to reach services running on the host machine.</li>
+    <li><strong>Binding app to <code>127.0.0.1</code> inside the container:</strong> If a server inside a container listens only on <code>127.0.0.1:8080</code>, port publishing (<code>-p 8080:8080</code>) will fail with connection reset. Configure the server to bind to <code>0.0.0.0</code>.</li>
+    <li><strong>Mismatched networks:</strong> Two containers on different user-defined bridge networks cannot communicate unless both share at least one common network.</li>
+  </ul>
+</body>
+</html>

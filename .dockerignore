@@ -1,0 +1,11 @@
+qdrant_storage/
+.venv/
+.git/
+logs/
+storage/
+eval/reports/
+.env
+.idea/
+**/__pycache__
+.ruff_cache/
+.pytest_cache/
